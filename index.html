@@ -19,6 +19,16 @@ header{display:flex;justify-content:space-between;align-items:center;margin:4px 
 .bottom{position:fixed;bottom:0;left:0;right:0;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:rgba(244,247,252,.78);backdrop-filter:blur(24px);border-top:1px solid rgba(255,255,255,.8);display:flex;justify-content:center;z-index:5}.tabs{width:min(500px,100%);display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.tab{padding:10px 6px;border-radius:14px;background:transparent;color:var(--muted);font-size:12px}.tab.active{background:rgba(255,255,255,.82);color:var(--blue);font-weight:700;box-shadow:0 4px 15px rgba(55,75,110,.08)}
 .view{display:none}.view.active{display:block}.empty{text-align:center;padding:30px 12px;color:var(--muted);font-size:13px}.search{width:100%;border:1px solid rgba(255,255,255,.85);background:rgba(255,255,255,.55);padding:13px 15px;border-radius:15px;outline:none;margin:8px 0 12px;color:var(--ink)}
 .modal-bg{position:fixed;inset:0;background:rgba(25,35,55,.25);backdrop-filter:blur(7px);display:none;align-items:flex-end;justify-content:center;z-index:10;padding:12px}.modal-bg.show{display:flex}.modal{width:min(560px,100%);padding:22px;border-radius:28px 28px 22px 22px;background:rgba(249,251,255,.94);box-shadow:0 20px 60px rgba(30,45,75,.22);max-height:88vh;overflow:auto}.modal h3{margin:0 0 16px;font-size:19px}.field{margin:13px 0}.field label{display:block;font-size:12px;color:var(--muted);margin:0 0 7px}.field input,.field select{width:100%;padding:13px 14px;border:1px solid #e1e7f0;background:white;border-radius:13px;outline:none;color:var(--ink)}.actions{display:flex;gap:9px;margin-top:18px}.actions button{flex:1;padding:13px;border-radius:14px;font-weight:650}.cancel{background:#edf1f7;color:#687386}.confirm{background:#4779d8;color:white}.notice{font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px}
+.group-card{padding:15px 14px;border-radius:18px;background:rgba(255,255,255,.48);border:1px solid rgba(255,255,255,.8);margin-bottom:10px}
+.group-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.group-name{font-size:15px;font-weight:720}
+.group-info{font-size:11px;color:var(--muted);margin-top:5px}
+.group-open{padding:9px 12px;border-radius:12px;background:rgba(71,121,216,.12);color:#416fc5;font-size:12px;font-weight:650;white-space:nowrap}
+.expiry-line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px}
+.expiry-days{font-size:12px;font-weight:700}
+.expiry-date{font-size:11px;color:var(--muted)}
+.tag.ok{background:rgba(76,160,119,.12);color:#38845d}
+.record-actions{display:flex;gap:6px;align-items:center}
 @media(min-width:600px){.categories{grid-template-columns:repeat(3,minmax(0,1fr))}.app{padding-top:30px}}
 </style>
 </head>
@@ -45,9 +55,11 @@ header{display:flex;justify-content:space-between;align-items:center;margin:4px 
   <div class="glass panel" id="productList"></div>
 </div>
 <div id="historyView" class="view">
-  <div class="section-head"><h2>上货记录</h2><span class="sub">售罄记录也会保留</span></div>
+  <div class="section-head"><h2>上货记录</h2><span class="sub">点商品查看并编辑每次上货</span></div>
   <input class="search" id="historySearch" placeholder="搜索商品名称…" oninput="renderHistory()">
   <div class="glass panel" id="historyList"></div>
+  <div class="section-head"><h2>售罄记录</h2><span class="sub">已售罄的独立归档</span></div>
+  <div class="glass panel" id="soldList"></div>
   <div class="section-head"><h2>数据备份</h2></div>
   <div class="glass panel">
     <button class="smallbtn" onclick="exportData()">导出备份</button>
@@ -79,12 +91,47 @@ function id(){return Date.now().toString(36)+Math.random().toString(36).slice(2,
 function switchView(view,btn){document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));document.getElementById(view).classList.add('active');document.querySelectorAll('.tab').forEach(v=>v.classList.remove('active'));btn.classList.add('active');renderAll()}
 function catButtons(target,selectable=true){document.getElementById(target).innerHTML=CATS.map(([c,e])=>`<button class="cat" onclick="showCategory('${c}')"><div class="emoji">${e}</div><div class="name">${c}</div><div class="count">${db.products.filter(p=>p.cat===c).length} 种商品</div></button>`).join('')}
 function showCategory(c){document.getElementById('productSearch').value='';document.getElementById('productList').innerHTML=productRows(db.products.filter(p=>p.cat===c));switchView('productsView',document.querySelectorAll('.tab')[1])}
-function entryCard(e,withAction=true){let p=product(e.pid),late=due(e)&&e.status==='active';if(!p)return '';let status=e.status==='sold'?'已售罄 / 已下架':late?'已满30天 · 需要处理':`已上货${dayCount(e.date)}天`;return `<div class="record"><span class="dot ${late?'overdue':''}"></span><div class="record-main"><div class="record-name">${esc(p.name)}</div><div class="record-meta">${esc(p.cat)} · 上货日期 ${fmt(e.date)}<br>${status}</div></div>${withAction&&e.status==='active'?`<button class="smallbtn ${late?'danger':''}" onclick="sellOut('${e.id}')">一键售罄</button>`:`<span class="tag ${late?'warn':''}">${e.status==='sold'?'已下架':late?'待处理':'正常'}</span>`}</div>`}
+
+function expiryInfo(e){
+  const days=dayCount(e.date), remain=30-days;
+  const target=fmt(dateAdd(e.date,29).toISOString().slice(0,10));
+  if(days>=30) return {days,text:`已上货 ${days} 天 · 已到提醒时间`,cls:'warn',target};
+  return {days,text:`已上货 ${days} 天 · 还有 ${remain} 天提醒`,cls:'ok',target};
+}
+function entryCard(e,withAction=true){
+  let p=product(e.pid); if(!p)return '';
+  const x=expiryInfo(e), late=x.days>=30;
+  return `<div class="record"><span class="dot ${late?'overdue':''}"></span><div class="record-main"><div class="record-name">${esc(p.name)}</div><div class="record-meta">${esc(p.cat)} · 上货日期 ${fmt(e.date)}</div><div class="expiry-line"><span class="expiry-days">${x.text}</span><span class="expiry-date">提醒日期 ${x.target}</span></div></div>${withAction&&e.status==='active'?`<button class="smallbtn ${late?'danger':''}" onclick="sellOut('${e.id}')">售罄</button>`:`<span class="tag ${late?'warn':'ok'}">${e.status==='sold'?'已售罄':late?'需处理':'正常'}</span>`}</div>`;
+}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function renderHome(){let active=db.entries.filter(e=>e.status==='active'),dueEntries=active.filter(due),todayEntries=db.entries.filter(e=>e.date===todayISO());document.getElementById('todayCount').textContent=todayEntries.length;document.getElementById('dueCount').textContent=dueEntries.length;catButtons('homeCats');document.getElementById('dueList').innerHTML=dueEntries.length?dueEntries.map(e=>entryCard(e)).join(''):'<div class="empty">目前没有需要处理的商品 ✨</div>';document.getElementById('todayList').innerHTML=todayEntries.length?todayEntries.map(e=>entryCard(e)).join(''):'<div class="empty">今天还没有上货记录</div>'}
-function productRows(items){return items.length?items.map(p=>`<div class="record"><div class="record-main"><div class="record-name">${esc(p.name)}</div><div class="record-meta">${esc(p.cat)} · 当前上架 ${db.entries.filter(e=>e.pid===p.id&&e.status==='active').length} 条</div></div><button class="smallbtn" onclick="openStockModal('${p.id}')">上货</button><button class="smallbtn" onclick="openProductModal('${p.id}')">编辑</button></div>`).join(''):'<div class="empty">还没有商品，先添加一个吧</div>'}
+function productRows(items){return items.length?items.map(p=>`<div class="record"><div class="record-main"><div class="record-name">${esc(p.name)}</div><div class="record-meta">${esc(p.cat)} · 当前上架 ${db.entries.filter(e=>e.pid===p.id&&e.status==='active').length} 条</div></div><button class="smallbtn" onclick="openProductEntries('${p.id}')">记录</button><button class="smallbtn" onclick="openStockModal('${p.id}')">上货</button><button class="smallbtn" onclick="openProductModal('${p.id}')">编辑</button></div>`).join(''):'<div class="empty">还没有商品，先添加一个吧</div>'}
 function renderProducts(){catButtons('productCats');let q=(document.getElementById('productSearch')?.value||'').trim().toLowerCase();document.getElementById('productList').innerHTML=productRows(db.products.filter(p=>p.name.toLowerCase().includes(q)))}
-function renderHistory(){let q=(document.getElementById('historySearch')?.value||'').trim().toLowerCase();let list=db.entries.filter(e=>(product(e.pid)?.name||'').toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date));document.getElementById('historyList').innerHTML=list.length?list.map(e=>entryCard(e,false)).join(''):'<div class="empty">还没有上货记录</div>'}
+
+function renderHistory(){
+  let q=(document.getElementById('historySearch')?.value||'').trim().toLowerCase();
+  const active=db.entries.filter(e=>e.status==='active'&&(product(e.pid)?.name||'').toLowerCase().includes(q));
+  const grouped=db.products.map(p=>({p,items:active.filter(e=>e.pid===p.id).sort((a,b)=>b.date.localeCompare(a.date))})).filter(g=>g.items.length);
+  document.getElementById('historyList').innerHTML=grouped.length?grouped.map(g=>`<div class="group-card"><div class="group-top"><div><div class="group-name">${esc(g.p.name)}</div><div class="group-info">${esc(g.p.cat)} · 在售上货记录 ${g.items.length} 条</div></div><button class="group-open" onclick="openProductEntries('${g.p.id}')">查看记录 ›</button></div>${g.items.slice(0,2).map(e=>{let x=expiryInfo(e);return `<div class="expiry-line"><span class="expiry-days">${fmt(e.date)} · ${x.days}天</span><span class="tag ${x.cls}">${x.days>=30?'需处理':`还有${30-x.days}天提醒`}</span></div>`}).join('')}</div>`).join(''):'<div class="empty">没有找到在售上货记录</div>';
+  const sold=db.entries.filter(e=>e.status==='sold'&&(product(e.pid)?.name||'').toLowerCase().includes(q)).sort((a,b)=>(b.soldAt||b.date).localeCompare(a.soldAt||a.date));
+  document.getElementById('soldList').innerHTML=sold.length?sold.map(e=>{let p=product(e.pid);return `<div class="record"><div class="record-main"><div class="record-name">${esc(p?.name||'已删除商品')}</div><div class="record-meta">${esc(p?.cat||'')} · 上货 ${fmt(e.date)} · 售罄 ${fmt(e.soldAt||e.date)}</div></div><span class="tag">已售罄</span></div>`}).join(''):'<div class="empty">还没有售罄记录</div>';
+}
+function openProductEntries(pid){
+  const p=product(pid); if(!p)return;
+  const items=db.entries.filter(e=>e.pid===pid&&e.status==='active').sort((a,b)=>b.date.localeCompare(a.date));
+  const rows=items.map(e=>{const x=expiryInfo(e),late=x.days>=30;return `<div class="group-card"><div class="group-top"><div><div class="group-name">上货日期：${fmt(e.date)}</div><div class="group-info">每条记录单独计算效期</div></div><span class="tag ${late?'warn':'ok'}">${late?'需处理':'正常'}</span></div><div class="expiry-line"><span class="expiry-days">${x.days>=30?'已超过提醒线':`还有 ${30-x.days} 天提醒`}</span><span class="expiry-date">第 ${x.days} 天 / 30 天</span></div><div class="expiry-line"><span class="expiry-date">提醒日期：${x.target}</span><div class="record-actions"><button class="smallbtn" onclick="editEntryDate('${e.id}')">编辑日期</button><button class="smallbtn danger" onclick="sellOut('${e.id}')">售罄</button></div></div></div>`}).join('');
+  openModal(`<h3>${esc(p.name)} · 上货记录</h3><div class="notice">以下只显示在售记录。编辑或售罄其中一条，不会影响同商品的其他记录。</div>${rows||'<div class="empty">暂无在售记录</div>'}<div class="actions"><button class="cancel" onclick="closeModal()">关闭</button><button class="confirm" onclick="openStockModal('${pid}')">＋ 新增上货</button></div>`);
+}
+function editEntryDate(eid){
+  const e=db.entries.find(x=>x.id===eid); if(!e)return;
+  openModal(`<h3>编辑上货日期</h3><div class="field"><label>新的上货日期</label><input id="editEntryDate" type="date" value="${e.date}"></div><div class="notice">保存后会按新日期重新计算已上货天数和提醒日期。</div><div class="actions"><button class="cancel" onclick="openProductEntries('${e.pid}')">取消</button><button class="confirm" onclick="saveEntryDate('${eid}')">保存修改</button></div>`);
+}
+function saveEntryDate(eid){
+  const e=db.entries.find(x=>x.id===eid), date=document.getElementById('editEntryDate')?.value;
+  if(!e||!date)return alert('请选择日期');
+  if(date>todayISO()&&!confirm('选择的是未来日期，确定保存吗？'))return;
+  e.date=date; save(); openProductEntries(e.pid);
+}
 function renderAll(){document.getElementById('today').textContent=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'short'});renderHome();renderProducts();renderHistory()}
 function openModal(html){document.getElementById('modal').innerHTML=html;document.getElementById('modalBg').classList.add('show')}
 function closeModal(){document.getElementById('modalBg').classList.remove('show')}
